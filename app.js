@@ -37,9 +37,17 @@ const groups={
 };
 const gallery=[],reducedMotion=matchMedia('(prefers-reduced-motion: reduce)').matches;
 const master=$('#input-video'),scrub=$('#scene-time'),playButton=$('#scene-play');
-let wantPlay=!reducedMotion,sourceVisible=false,active=new Set();
+let wantPlay=!reducedMotion,active=new Set(),clock=null,sceneTime=0,interactive=false;
+const sources=new WeakMap();
+const posters=new IntersectionObserver(entries=>{
+  for(const e of entries)if(e.isIntersecting){
+    const v=e.target;
+    if(v.dataset.poster)v.poster=v.dataset.poster;
+    posters.unobserve(v);
+  }
+},{rootMargin:'100px'});
 function transport(){
-  const t=Math.min(12,Math.max(0,master.currentTime||0));
+  const t=Math.min(12,Math.max(0,sceneTime));
   scrub.value=String(t);
   $('#scene-clock').value=t.toFixed(1)+' / 12.0 s';
   scrub.setAttribute('aria-valuetext',t.toFixed(1)+' seconds');
@@ -48,47 +56,48 @@ function transport(){
   playButton.setAttribute('aria-label',label);playButton.title=label;
 }
 function align(v,hard=false){
-  if(master.readyState<1||v.readyState<1||v.seeking)return;
-  const t=Math.min(master.currentTime,Math.max(0,v.duration-.015));
+  if(v.readyState<1||(!hard&&v.seeking))return;
+  const t=Math.min(sceneTime,Math.max(0,v.duration-.015));
   if(Number.isFinite(t)&&Math.abs(v.currentTime-t)>(hard?.025:.105))v.currentTime=t;
 }
-function sync(hard=false){
-  for(const i of active)align(i.video,hard);
+function sync(v){
+  if(v!==clock||v.seeking||v.readyState<2)return;
+  sceneTime=v.currentTime;
+  for(const other of active)if(other!==clock)align(other);
   transport();
 }
-function toggle(){wantPlay=!wantPlay;updatePlayback();}
-playButton.onclick=toggle;master.onclick=toggle;
-scrub.addEventListener('input',()=>{if(master.readyState>=1){master.currentTime=Number(scrub.value);sync(true);}});
-for(const ev of ['timeupdate','seeked','loadedmetadata'])master.addEventListener(ev,()=>sync(ev!=='timeupdate'));
-master.addEventListener('waiting',()=>{for(const i of active)i.video.pause();});
-master.addEventListener('playing',()=>updatePlayback());
+function toggle(v){
+  interactive=true;wantPlay=!wantPlay||Boolean(v&&!active.has(v));
+  if(v)ViewportPlayer.focus(v);else ViewportPlayer.refresh();transport();
+}
+playButton.onclick=()=>toggle(null);master.onclick=()=>toggle(master);
+scrub.addEventListener('input',()=>{interactive=true;sceneTime=Number(scrub.value);for(const v of active){if(!v.hasAttribute('src')){sources.get(v)();v.load();}align(v,true);}transport();});
+function linkVideo(v,kind,attach){
+  sources.set(v,attach);
+  v.addEventListener('loadedmetadata',()=>{if(active.has(v))align(v,true);});
+  for(const ev of ['timeupdate','seeked'])v.addEventListener(ev,()=>sync(v));
+  ViewportPlayer.register(v,kind,attach,()=>wantPlay);
+}
+linkVideo(master,'input',()=>{if(!master.hasAttribute('src'))master.src=master.dataset.movie;});
+document.addEventListener('viewport-media',e=>{
+  if(clock&&clock.readyState>=2&&!clock.seeking)sceneTime=clock.currentTime;
+  const previous=active;
+  active=new Set(e.detail.filter(v=>v===master||v.closest('.camera-family')));
+  clock=active.has(clock)?clock:active.values().next().value||null;
+  for(const v of active)if(!previous.has(v)){
+    if(interactive&&!wantPlay&&!v.hasAttribute('src')){sources.get(v)();v.load();}
+    align(v,true);
+  }
+  transport();
+});
 function drawClip(item){const time=item.video.readyState>=2?item.video.currentTime:0;
   if(item.mosaic){for(const mini of item.minis){const kind=mini.key.startsWith('yaw_')?'yaw':mini.key.startsWith('truck')?'truck':mini.key.startsWith('drift')?'drift':'rig';
     RecamSketch.drawMini(mini.canvas,kind,time,{...media[mini.key],input:mini.key==='source'});
   }}else item.readout.textContent=RecamSketch.draw(item.canvas,cases[item.family]?.kind||item.family,time,{...media[item.key],...(item.key.startsWith('shift2p5_')?{lateral:item.key.endsWith('left')?2.5:-2.5}:{}),all:false});
   if(item.source&&item.source.readyState>=2&&Math.abs(item.source.currentTime-time)>.15)item.source.currentTime=time;
 }
-function ensureClip(item){if(item.loaded||!media[item.key])return;item.loaded=true;load(item.video,item.key);}
-function pauseClip(item){item.video.pause();}
-function updatePlayback(){
-  const eligible=gallery.filter(i=>i.visible&&!i.section.hidden&&media[i.key]);
-  eligible.sort((a,b)=>Math.abs(a.video.getBoundingClientRect().top-innerHeight/2)-Math.abs(b.video.getBoundingClientRect().top-innerHeight/2));
-  if(!eligible.length&&sourceVisible){const first=gallery.find(i=>!i.section.hidden&&media[i.key]);if(first)eligible.push(first);}
-  const next=new Set(eligible.slice(0,2)),previous=active;active=next;
-  const running=wantPlay&&!document.hidden&&(sourceVisible||active.size>0);
-  if(running){if(master.paused&&master.getAttribute('src'))master.play().catch(()=>{});}else master.pause();
-  for(const item of gallery){
-    if(active.has(item)){
-      ensureClip(item);align(item.video,!previous.has(item)||!running);
-      if(running&&!master.paused&&master.readyState>=3){if(item.video.paused)item.video.play().catch(()=>{});}
-      else pauseClip(item);
-    }else pauseClip(item);
-  }
-  transport();
-}
-setInterval(()=>{if(!document.hidden&&wantPlay&&!master.paused&&active.size)sync();},130);
-const nearObserver=new IntersectionObserver(entries=>{for(const e of entries)if(e.isIntersecting){ensureClip(gallery.find(i=>i.video===e.target));nearObserver.unobserve(e.target);}},{rootMargin:'250px'});
-const playObserver=new IntersectionObserver(entries=>{for(const e of entries){const item=gallery.find(i=>i.video===e.target);item.visible=e.isIntersecting&&e.intersectionRatio>.35;}updatePlayback();},{threshold:[0,.35,.7]});
+function ensureClip(item){if(!item.video.hasAttribute('src')&&media[item.key])load(item.video,item.key);}
+function resetVideo(v){if(v.hasAttribute('src')){v.pause();v.removeAttribute('src');v.load();}}
 function buildGallery(){
   for(const [group,g] of Object.entries(groups)){
     const section=document.createElement('section');section.className='camera-family';section.dataset.group=group;
@@ -100,8 +109,8 @@ function buildGallery(){
       const canvas=document.createElement('canvas');canvas.width=320;canvas.height=380;canvas.setAttribute('aria-label',label+' camera request');
       const readout=text('p','');readout.className='clip-readout';sketch.append(canvas,readout);
       const figure=document.createElement('figure');figure.className='clip-result';
-      const video=document.createElement('video');video.muted=true;video.loop=true;video.playsInline=true;video.preload='none';video.onclick=toggle;
-      video.poster=media[key]?.poster||'';video.style.aspectRatio=media[key]?`${media[key].width}/${media[key].height}`:'704/480';video.setAttribute('aria-label',label+' refined video');
+      const video=document.createElement('video');video.muted=true;video.loop=true;video.playsInline=true;video.preload='none';video.onclick=()=>toggle(video);
+      video.style.aspectRatio=media[key]?`${media[key].width}/${media[key].height}`:'704/480';video.setAttribute('aria-label',label+' refined video');
       const caption=document.createElement('figcaption');caption.append(text('h4',label));
       const detail=text('p',family==='drone'?'8 m up · 2.5 m back · down 55° by 6 s':family==='lane'?'Left 3.5 m, then return by 10.2 s':family==='turn'?'Camera heading only; not a U-shaped driving path':family==='spin'?'Center follows the original forward path':g.mosaic?'Synchronized playback · independently refined views':'');caption.append(detail);
       const frame=document.createElement('div');frame.className='video-frame';frame.append(video);
@@ -116,38 +125,34 @@ function buildGallery(){
       if(!g.mosaic)sketch.prepend(caption);figure.append(frame);if(!g.mosaic)card.append(sketch);card.append(figure);grid.append(card);
       let source=null;
       const item={section,family,key,video,canvas,readout,source,pending,minis,mosaic:!!g.mosaic,loaded:false,visible:false,userPaused:false,managedPause:false};gallery.push(item);
-      for(const event of ['seeked','timeupdate','loadeddata','pause'])video.addEventListener(event,()=>{if(item.visible&&!item.section.hidden)drawClip(item);});
-      video.addEventListener('loadeddata',()=>{if(active.has(item)){align(video,true);updatePlayback();}});
-      video.addEventListener('seeked',()=>{if(active.has(item)&&!wantPlay)align(video,true);});
-      nearObserver.observe(video);playObserver.observe(video);drawClip(item);
+      for(const event of ['seeked','timeupdate','loadeddata'])video.addEventListener(event,()=>{if(active.has(video))drawClip(item);});
+      linkVideo(video,'output',()=>ensureClip(item));drawClip(item);
     }
     if(g.grid){const a=text('a','Open six-camera grid ↗');a.href=media[g.grid].video;a.className='family-link';section.append(a);}
     $('#camera-gallery').append(section);
   }
 }
-function selectCase(key){pressed('case',key);for(const section of document.querySelectorAll('.camera-family'))section.hidden=key!=='all'&&section.dataset.group!==key;updatePlayback();}
+function selectCase(key){pressed('case',key);for(const section of document.querySelectorAll('.camera-family'))section.hidden=key!=='all'&&section.dataset.group!==key;ViewportPlayer.scrollChanged();}
 function selectScene(key){
   if(!archive.scenes[key])return;
   scene=key;media=archive.scenes[key].videos;
   pressed('scene',key);$('#scene-name').textContent=archive.scenes[key].label;
   $('#input-scene-name').textContent=archive.scenes[key].label;
   const inputMedia=window.RECAM_INPUT_GT?.[key]||media.source;
-  const input=$('#input-video');input.pause();input.src=inputMedia.video;input.poster=inputMedia.poster;input.load();
+  sceneTime=0;resetVideo(master);master.dataset.movie=inputMedia.video;master.poster=inputMedia.poster;
   $('#scene-count').textContent=`${archive.order.indexOf(key)+1} / ${archive.order.length}`;
-  for(const item of gallery){pauseClip(item);item.loaded=false;item.userPaused=false;item.video.removeAttribute('src');item.video.load();
-    item.video.hidden=!media[item.key];item.pending.hidden=!!media[item.key];item.video.poster=media[item.key]?.poster||'';
+  for(const item of gallery){resetVideo(item.video);item.loaded=false;
+    item.video.hidden=!media[item.key];item.pending.hidden=!!media[item.key];item.video.removeAttribute('poster');item.video.dataset.poster=media[item.key]?.poster||'';posters.observe(item.video);
     item.video.closest('.clip').hidden=!media[item.key];
     if(item.source){item.source.src=media.source.video;item.source.poster=media.source.poster;}
-    if(item.visible)ensureClip(item);else nearObserver.observe(item.video);drawClip(item);
-  }updatePlayback();
+    drawClip(item);
+  }transport();ViewportPlayer.scrollChanged();
 }
 tabs('#camera-tabs',[['drift',groups.drift.label],...Object.entries(groups).filter(([k])=>k!=='drift').map(([k,c])=>[k,c.label]),['all','All views']],selectCase,'case');
-let heroVisible=false,heroPaused=reducedMotion;
+let heroPaused=reducedMotion;
+ViewportPlayer.register(heroVideo,'solo',()=>{if(!heroVideo.hasAttribute('src'))heroVideo.src=heroVideo.dataset.movie;},()=>!heroPaused);
 function updateHero(){
-  if(heroVisible&&!heroPaused&&!document.hidden){
-    if(!heroVideo.getAttribute('src'))heroVideo.src=heroVideo.dataset.movie;
-    heroVideo.play().catch(()=>{});
-  }else heroVideo.pause();
+  ViewportPlayer.refresh();
   $('#hero-toggle').textContent=heroPaused?'Play montage':'Pause montage';
 }
 function heroTier(){return matchMedia('(max-width: 640px) and (orientation: portrait)').matches?'portrait':innerWidth*devicePixelRatio>1950?'uhd':'desktop';}
@@ -158,13 +163,10 @@ function updateHeroScene(key=heroScene){heroScene=key;const h=window.RECAM_CURAT
   for(const b of document.querySelectorAll('[data-hero-scene]'))b.setAttribute('aria-pressed',String(b.dataset.heroScene===heroScene));updateHero();}
 $('#hero-toggle').addEventListener('click',()=>{heroPaused=!heroPaused;updateHero();});
 let resizeTimer;window.addEventListener('resize',()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(()=>updateHeroScene(),160);},{passive:true});
-new IntersectionObserver(es=>{heroVisible=es[0].intersectionRatio>=.45;updateHero();},{threshold:[0,.45]}).observe(heroVideo);
-document.addEventListener('visibilitychange',()=>{updatePlayback();updateHero();});
 function chooseDrive(key){updateHeroScene(key);if(key!==scene)selectScene(key);}
 tabs('#scene-options',archive.order.map(key=>[key,archive.scenes[key].label]),chooseDrive,'scene');
 for(const key of heroOrder){const b=document.createElement('button');b.type='button';b.dataset.heroScene=key;b.title=archive.scenes[key].label;b.setAttribute('aria-label',archive.scenes[key].label);b.addEventListener('click',()=>chooseDrive(key));$('#hero-dots').append(b);}
 for(const [id,delta] of [['hero-prev',-1],['hero-next',1]])$('#'+id).addEventListener('click',()=>chooseDrive(heroOrder[(heroOrder.indexOf(heroScene)+delta+heroOrder.length)%heroOrder.length]));
-heroVideo.addEventListener('ended',()=>{if(heroVisible&&!heroPaused)updateHeroScene(heroOrder[(heroOrder.indexOf(heroScene)+1)%heroOrder.length]);});
-new IntersectionObserver(es=>{sourceVisible=es[0].isIntersecting;updatePlayback();},{threshold:0}).observe(master);
+heroVideo.addEventListener('ended',()=>{if(ViewportPlayer.active(heroVideo)&&!heroPaused)updateHeroScene(heroOrder[(heroOrder.indexOf(heroScene)+1)%heroOrder.length]);});
 buildGallery();selectCase('drift');selectScene(scene);updateHeroScene();
 window.RECAM_APP={cases,groups,gallery,selectCase,selectScene};

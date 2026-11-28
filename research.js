@@ -21,29 +21,17 @@
   document.querySelectorAll("[data-table]").forEach(b=>b.onclick=()=>{
     document.querySelectorAll("[data-table]").forEach(x=>{const active=x===b;x.setAttribute("aria-pressed",active);q("#"+x.dataset.table).hidden=!active;});
   });
-  const films=[...document.querySelectorAll("[data-film]")],visible=new Set(),userPaused=new WeakSet(),policyPause=new WeakSet();
   const reduce=matchMedia("(prefers-reduced-motion: reduce)");
-  function playback(){
-    for(const v of films){
-      if(document.hidden||!visible.has(v)){
-        if(!v.paused){policyPause.add(v);v.pause();}
-      }else if(v.hasAttribute("data-auto")&&!reduce.matches&&!userPaused.has(v)){
-        if(!v.getAttribute("src"))v.src=v.dataset.film;
-        v.play().catch(()=>{});
-      }
-    }
+  for(const v of document.querySelectorAll("[data-film]")){
+    let paused=false,manual=false;
+    const attach=()=>{if(!v.hasAttribute("src"))v.src=v.dataset.film;};
+    ViewportPlayer.register(v,'solo',attach,()=>!paused&&(!reduce.matches||manual));
+    function claim(){attach();ViewportPlayer.focus(v);}
+    v.addEventListener("pointerdown",claim);
+    v.addEventListener("focus",claim);
+    v.addEventListener("pause",()=>{if(ViewportPlayer.active(v)&&!document.hidden&&v.paused&&!v.ended)paused=true;});
+    v.addEventListener("play",()=>{if(ViewportPlayer.active(v)){paused=false;manual=true;}});
   }
-  const near=new IntersectionObserver(entries=>entries.forEach(e=>{if(e.isIntersecting){if(!e.target.getAttribute("src"))e.target.src=e.target.dataset.film;near.unobserve(e.target);}}),{rootMargin:"80px"});
-  const off=new IntersectionObserver(entries=>{for(const e of entries){
-    const v=e.target.matches("video")?e.target:e.target.querySelector("video");
-    if(e.isIntersecting&&e.intersectionRatio>=.24)visible.add(v);else visible.delete(v);
-  }playback();},{threshold:[0,.24]});
-  for(const v of films){
-    v.addEventListener("pause",()=>{if(!policyPause.delete(v)&&visible.has(v)&&!v.ended)userPaused.add(v);});
-    v.addEventListener("play",()=>{userPaused.delete(v);policyPause.delete(v);});
-    near.observe(v);off.observe(v.closest(".plate-scroll")||v);
-  }
-  document.addEventListener("visibilitychange",playback);reduce.addEventListener("change",playback);
   for(const b of document.querySelectorAll("[data-detail]")){
     b.onclick=()=>{const active=b.getAttribute("aria-pressed")!=="true";b.setAttribute("aria-pressed",String(active));b.closest(".plate").classList.toggle("detail",active);};
   }

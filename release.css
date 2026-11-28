@@ -34,6 +34,11 @@ main>.chapter{background:#fff;border:0}
 #edits .plate-cols span,#edit-plate .plate-cols span,.asset-strip .plate-cols span{align-self:stretch;display:grid;place-items:center;background:#eaf0ec;color:#263e33;padding:7px 3px;line-height:1.25;font-weight:600}
 .asset-title{margin:32px 0 16px;font:500 1.65rem/1.2 Georgia,serif;color:#17261e}
 .asset-strip+.asset-strip{margin-top:22px}
+.vehicle-assets .plate-rows{grid-template-rows:250fr 320fr}
+.person-strip .plate-cols span{padding-inline:0}
+.person-strip small{width:100%;display:grid;grid-template-columns:repeat(3,1fr);margin-top:4px;font:500 12px/1.3 system-ui;color:#526359}
+.person-strip small b{font-weight:inherit}
+.person-strip .plate-cols span{grid-template-columns:1fr}
 #edits .board,#edit-plate .board{grid-template-columns:105px minmax(0,1fr)}
 @media(max-width:760px){#edits .board,#edit-plate .board{grid-template-columns:63px minmax(0,1fr)}.scene-transport{gap:8px}.scene-transport label{font-size:12px}}
 @media(max-width:580px){.asset-strip .board{min-width:610px}}
