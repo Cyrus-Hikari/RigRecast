@@ -19,7 +19,7 @@ const cases={
   drift:{label:'Rig drift',kind:'drift',title:'The rig turns left; its origin keeps moving forward',description:'All six cameras rotate with the rigid vehicle, including their mounting offsets. Rig yaw changes from 0° to 90° left at frame offsets 20–40, then holds. Cam1 is excluded.',variants:opts([['drift_grid','Six cameras · spatial layout'],...([0,3,4,5,6,2].map(k=>['drift'+k,`cam${k} · ${cameras[k]}`]))])},
   truck:{label:'Truck rig',kind:'truck',title:'Reuse the scene through a virtual truck rig',description:'Mean-overlap alignment with native mounting heights. Six pinhole cameras, no rear/fisheye. These views have no real target-truck GT in this car scene.',variants:opts([['truck_grid','Six pinhole views'],['truck_border','Six views · simulated black borders'],...([0,1,3,4,5,2].map(k=>['truck'+k,`Truck · ${cameras[k]}`]))])}
 };
-const heroVideo=$('#hero-video');
+let heroVideo=$('#hero-video'),nextWall=null;
 const heroOrder=archive.order;
 function tabs(container,items,fn,attr){for(const [key,label] of items){const b=text('button',label);b.type='button';b.dataset[attr]=key;b.setAttribute('aria-pressed','false');b.addEventListener('click',()=>fn(key));$(container).append(b);}}
 function pressed(attr,key){document.querySelectorAll(`[data-${attr}]`).forEach(b=>b.setAttribute('aria-pressed',String(b.dataset[attr]===String(key))));}
@@ -58,7 +58,12 @@ function transport(){
 function align(v,hard=false){
   if(v.readyState<1||(!hard&&v.seeking))return;
   const t=Math.min(sceneTime,Math.max(0,v.duration-.015));
-  if(Number.isFinite(t)&&Math.abs(v.currentTime-t)>(hard?.025:.105))v.currentTime=t;
+  if(!Number.isFinite(t))return;
+  const drift=t-v.currentTime;
+  if(hard||Math.abs(drift)>.55){
+    if(!hard&&(v.readyState<3||!Array.from({length:v.buffered.length},(_,i)=>v.buffered.start(i)<=t&&t<v.buffered.end(i)).some(Boolean)))return;
+    v.playbackRate=1;if(Math.abs(drift)>.025)v.currentTime=t;
+  }else v.playbackRate=Math.abs(drift)>.09?(drift>0?1.04:.96):1;
 }
 function sync(v){
   if(v!==clock||v.seeking||v.readyState<2)return;
@@ -84,6 +89,7 @@ document.addEventListener('viewport-media',e=>{
   const previous=active;
   active=new Set(e.detail.filter(v=>v===master||v.closest('.camera-family')));
   clock=active.has(clock)?clock:active.values().next().value||null;
+  if(clock)clock.playbackRate=1;
   for(const v of active)if(!previous.has(v)){
     if(interactive&&!wantPlay&&!v.hasAttribute('src')){sources.get(v)();v.load();}
     align(v,true);
@@ -150,7 +156,21 @@ function selectScene(key){
 }
 tabs('#camera-tabs',[['drift',groups.drift.label],...Object.entries(groups).filter(([k])=>k!=='drift').map(([k,c])=>[k,c.label]),['all','All views']],selectCase,'case');
 let heroPaused=reducedMotion;
-ViewportPlayer.register(heroVideo,'solo',()=>{if(!heroVideo.hasAttribute('src'))heroVideo.src=heroVideo.dataset.movie;},()=>!heroPaused);
+function registerWall(v){
+  ViewportPlayer.register(v,'solo',()=>{if(!v.hasAttribute('src'))v.src=v.dataset.movie;},()=>!heroPaused);
+  v.onended=()=>{if(ViewportPlayer.active(v)&&!heroPaused)updateHeroScene(nextKey());};
+}
+registerWall(heroVideo);
+function nextKey(){return heroOrder[(heroOrder.indexOf(heroScene)+1)%heroOrder.length];}
+ViewportPlayer.lookAhead(()=>{
+  if(!ViewportPlayer.active(heroVideo)||heroPaused||heroVideo.paused||heroVideo.currentTime<2||scrollY>100)return null;
+  const h=window.RECAM_CURATED.heroes[nextKey()][heroTier()];
+  if(nextWall?.dataset.movie!==h.video){
+    nextWall=document.createElement('video');nextWall.muted=true;nextWall.playsInline=true;nextWall.dataset.movie=h.video;
+  }
+  const v=nextWall;
+  return {video:v,attach(){if(!v.hasAttribute('src'))v.src=h.video;}};
+});
 function updateHero(){
   ViewportPlayer.refresh();
   $('#hero-toggle').textContent=heroPaused?'Play montage':'Pause montage';
@@ -158,7 +178,16 @@ function updateHero(){
 function heroTier(){return matchMedia('(max-width: 640px) and (orientation: portrait)').matches?'portrait':'desktop';}
 function updateHeroScene(key=heroScene){heroScene=key;const h=window.RECAM_CURATED.heroes[key][heroTier()];
   if(heroVideo.dataset.movie===h.video)return;
-  heroVideo.pause();heroVideo.removeAttribute('src');heroVideo.poster=h.poster;heroVideo.dataset.movie=h.video;heroVideo.load();
+  heroVideo.pause();
+  if(nextWall?.dataset.movie===h.video&&nextWall.hasAttribute('src')){
+    // Move the buffered element itself into the page; do not issue a second request.
+    const old=heroVideo;heroVideo=nextWall;nextWall=null;
+    ViewportPlayer.promote(heroVideo);ViewportPlayer.unregister(old);
+    heroVideo.id=old.id;heroVideo.className=old.className;heroVideo.setAttribute('aria-label',old.getAttribute('aria-label'));
+    heroVideo.poster=h.poster;old.replaceWith(heroVideo);resetVideo(old);registerWall(heroVideo);
+  }else{
+    resetVideo(heroVideo);heroVideo.poster=h.poster;heroVideo.dataset.movie=h.video;
+  }
   $('#hero-scene').textContent=`${archive.scenes[heroScene].label} · ${heroOrder.indexOf(heroScene)+1} / ${heroOrder.length}`;
   for(const b of document.querySelectorAll('[data-hero-scene]'))b.setAttribute('aria-pressed',String(b.dataset.heroScene===heroScene));updateHero();}
 $('#hero-toggle').addEventListener('click',()=>{heroPaused=!heroPaused;updateHero();});
@@ -167,6 +196,5 @@ function chooseDrive(key){updateHeroScene(key);if(key!==scene)selectScene(key);}
 tabs('#scene-options',archive.order.map(key=>[key,archive.scenes[key].label]),chooseDrive,'scene');
 for(const key of heroOrder){const b=document.createElement('button');b.type='button';b.dataset.heroScene=key;b.title=archive.scenes[key].label;b.setAttribute('aria-label',archive.scenes[key].label);b.addEventListener('click',()=>chooseDrive(key));$('#hero-dots').append(b);}
 for(const [id,delta] of [['hero-prev',-1],['hero-next',1]])$('#'+id).addEventListener('click',()=>chooseDrive(heroOrder[(heroOrder.indexOf(heroScene)+delta+heroOrder.length)%heroOrder.length]));
-heroVideo.addEventListener('ended',()=>{if(ViewportPlayer.active(heroVideo)&&!heroPaused)updateHeroScene(heroOrder[(heroOrder.indexOf(heroScene)+1)%heroOrder.length]);});
 buildGallery();selectCase('drift');selectScene(scene);updateHeroScene();
 window.RECAM_APP={cases,groups,gallery,selectCase,selectScene};
