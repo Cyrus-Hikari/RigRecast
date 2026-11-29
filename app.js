@@ -155,7 +155,7 @@ function updateHero(){
   ViewportPlayer.refresh();
   $('#hero-toggle').textContent=heroPaused?'Play montage':'Pause montage';
 }
-function heroTier(){return matchMedia('(max-width: 640px) and (orientation: portrait)').matches?'portrait':innerWidth*devicePixelRatio>1950?'uhd':'desktop';}
+function heroTier(){return matchMedia('(max-width: 640px) and (orientation: portrait)').matches?'portrait':'desktop';}
 function updateHeroScene(key=heroScene){heroScene=key;const h=window.RECAM_CURATED.heroes[key][heroTier()];
   if(heroVideo.dataset.movie===h.video)return;
   heroVideo.pause();heroVideo.removeAttribute('src');heroVideo.poster=h.poster;heroVideo.dataset.movie=h.video;heroVideo.load();
